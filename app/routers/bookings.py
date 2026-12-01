@@ -1,12 +1,13 @@
 from datetime import datetime, timedelta, date
 from typing import Optional
-from fastapi import APIRouter, Depends, HTTPException, Query, BackgroundTasks
+from fastapi import APIRouter, Depends, HTTPException, Query, BackgroundTasks, Header, Request
 from sqlalchemy.orm import Session
 from sqlalchemy import and_
 from ..database import get_db
 from ..models import Booking, User, CalendarConnection, AvailabilityRule
 from ..schemas.booking import BookingCreate, BookingOut, BookingUpdate, BookingCancel
 from ..security import get_current_user
+from ..config import settings
 from ..services import google_calendar, microsoft_calendar, email_service, busy_times
 import uuid
 
@@ -266,3 +267,91 @@ async def cancel_booking(
                 pass
     db.commit()
     return {"success": True}
+
+
+@router.post("/{booking_id}/meeting-link")
+async def attach_meeting_link(
+    booking_id: str,
+    request: Request,
+    x_otionmeet_secret: Optional[str] = Header(default=None),
+    db: Session = Depends(get_db),
+):
+    """Attach an OtionMeet join link to a confirmed booking (server-to-server).
+
+    Called by OtionMeet's backend (`POST /api/schedule`) after it creates the
+    room, so the attendee's calendar invite carries the working join link.
+    Mirrors the Vapi webhook auth: a shared secret header, not a user JWT.
+
+    Body: {"meeting_link": "https://meet.otion.solutions/rooms/<room>"}
+    Updates the booking row AND PATCHes the Google/Microsoft event (with
+    sendUpdates=all, so the attendee receives the updated invite re-notice).
+    """
+    expected = settings.OTIONMEET_WEBHOOK_SECRET
+    if not expected or x_otionmeet_secret != expected:
+        raise HTTPException(401, "Invalid or missing OtionMeet secret")
+
+    try:
+        body = await request.json()
+    except Exception:
+        raise HTTPException(400, "Invalid JSON body")
+    meeting_link = (body or {}).get("meeting_link")
+    if not isinstance(meeting_link, str) or not meeting_link.strip():
+        raise HTTPException(400, "Missing meeting_link")
+    meeting_link = meeting_link.strip()
+    if not meeting_link.startswith(("https://", "http://")):
+        raise HTTPException(400, "meeting_link must be an absolute URL")
+
+    try:
+        b = db.query(Booking).filter(Booking.id == uuid.UUID(booking_id)).first()
+    except ValueError:
+        raise HTTPException(404, "Booking not found")
+    if not b:
+        raise HTTPException(404, "Booking not found")
+    if b.status != "confirmed":
+        raise HTTPException(409, "Booking is not confirmed")
+
+    b.meeting_link = meeting_link
+
+    event_updated = False
+    owner = db.query(User).filter(User.id == b.user_id).first()
+    if owner:
+        primary = db.query(CalendarConnection).filter(
+            CalendarConnection.user_id == owner.id,
+            CalendarConnection.is_primary == True,
+            CalendarConnection.is_active == True,
+        ).first()
+        if primary and b.calendar_event_id:
+            # The join link rides in the event description/body. Google is the
+            # production path (eric's profile); Microsoft is best-effort and its
+            # update_event reads booking.notes, so fold the link into notes there.
+            try:
+                if b.calendar_provider == "google":
+                    description = b.notes or ""
+                    join_note = (
+                        f"{description}\n\nJoin via OtionMeet: {meeting_link}"
+                        if "OtionMeet" not in description
+                        else description
+                    )
+                    await google_calendar.update_event(
+                        primary, b.calendar_event_id, {"description": join_note}, db
+                    )
+                    event_updated = True
+                elif b.calendar_provider == "microsoft":
+                    old_notes = b.notes or ""
+                    if "OtionMeet" not in old_notes:
+                        b.notes = f"{old_notes}\n\nJoin via OtionMeet: {meeting_link}"
+                    await microsoft_calendar.update_event(primary, b.calendar_event_id, b, db)
+                    event_updated = True
+            except Exception as e:
+                import logging
+                logging.getLogger(__name__).error(f"Meeting-link calendar update failed: {e}")
+
+    db.commit()
+    db.refresh(b)
+    return {
+        "success": True,
+        "booking_id": str(b.id),
+        "meeting_link": b.meeting_link,
+        "calendar_event_updated": event_updated,
+    }
+

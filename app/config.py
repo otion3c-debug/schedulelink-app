@@ -45,6 +45,10 @@ class Settings(BaseSettings):
     VAPI_WEBHOOK_SECRET: str = ""
     VAPI_BOOKING_SLUG: str = "eric"
 
+    # Server-to-server secret OtionMeet sends as X-OtionMeet-Secret when it
+    # attaches a meeting link to a booking (mirrors Vapi's webhook pattern).
+    OTIONMEET_WEBHOOK_SECRET: str = ""
+
     @property
     def CORS_ORIGINS(self) -> list[str]:
         return [

@@ -19,6 +19,7 @@ class Booking(Base):
     timezone = Column(String(50), nullable=False)
     status = Column(String(20), default="confirmed")
     notes = Column(Text)
+    meeting_link = Column(Text)
     calendar_event_id = Column(String(255))
     calendar_provider = Column(String(20))
     created_at = Column(DateTime, default=datetime.utcnow)

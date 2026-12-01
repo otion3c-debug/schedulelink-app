@@ -64,6 +64,7 @@ class BookingOut(BaseModel):
     timezone: str
     status: str
     notes: Optional[str] = None
+    meeting_link: Optional[str] = None
     created_at: datetime
 
     # Canonical UTC instants. Derived from the stored naive local time + timezone so

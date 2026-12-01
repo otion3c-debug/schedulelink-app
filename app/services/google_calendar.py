@@ -49,6 +49,26 @@ async def create_event(connection: CalendarConnection, booking, db) -> dict:
         return resp.json()
 
 
+async def update_event(
+    connection: CalendarConnection, event_id: str, patch_fields: dict, db
+) -> dict:
+    """PATCH an existing Google Calendar event with the given fields.
+
+    `sendUpdates=all` re-notifies attendees (used to attach an OtionMeet join
+    link to an already-confirmed booking's invite). Raises on Google error; the
+    caller decides whether a failure is fatal or best-effort.
+    """
+    access = await ensure_fresh_token(connection, db)
+    async with httpx.AsyncClient(timeout=15) as client:
+        resp = await client.patch(
+            f"{CALENDAR_API_BASE}/calendars/primary/events/{event_id}?sendUpdates=all",
+            headers={"Authorization": f"Bearer {access}", "Content-Type": "application/json"},
+            json=patch_fields,
+        )
+        resp.raise_for_status()
+        return resp.json()
+
+
 async def delete_event(connection: CalendarConnection, event_id: str, db) -> None:
     access = await ensure_fresh_token(connection, db)
     async with httpx.AsyncClient(timeout=15) as client:
