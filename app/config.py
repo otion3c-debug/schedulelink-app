@@ -49,6 +49,12 @@ class Settings(BaseSettings):
     # attaches a meeting link to a booking (mirrors Vapi's webhook pattern).
     OTIONMEET_WEBHOOK_SECRET: str = ""
 
+    # Where OtionMeet's schedule endpoint lives, and its public origin (to build
+    # absolute links for calendar invites). Used by the dashboard action
+    # POST /bookings/{id}/create-otionmeet-link.
+    OTIONMEET_SCHEDULE_URL: str = "https://meet.otion.solutions/api/schedule"
+    OTIONMEET_PUBLIC_URL: str = "https://meet.otion.solutions"
+
     @property
     def CORS_ORIGINS(self) -> list[str]:
         return [

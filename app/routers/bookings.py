@@ -1,4 +1,5 @@
 from datetime import datetime, timedelta, date
+import logging
 from typing import Optional
 from fastapi import APIRouter, Depends, HTTPException, Query, BackgroundTasks, Header, Request
 from sqlalchemy.orm import Session
@@ -10,6 +11,7 @@ from ..security import get_current_user
 from ..config import settings
 from ..services import google_calendar, microsoft_calendar, email_service, busy_times
 import uuid
+import json
 
 router = APIRouter(prefix="/bookings", tags=["bookings"])
 
@@ -353,5 +355,76 @@ async def attach_meeting_link(
         "booking_id": str(b.id),
         "meeting_link": b.meeting_link,
         "calendar_event_updated": event_updated,
+    }
+
+
+@router.post("/{booking_id}/create-otionmeet-link")
+async def create_otionmeet_link(
+    booking_id: str,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    """Dashboard action: create an OtionMeet meeting for this confirmed booking.
+
+    Owner-authenticated (dashboard JWT). Calls OtionMeet's /api/schedule with
+    the shared-secret header (NOT the host key — it never lives in a frontend),
+    which creates the room and attaches the link to this booking's calendar
+    event in one round trip. Returns the link to display + copy.
+    """
+    try:
+        b = db.query(Booking).filter(
+            Booking.id == uuid.UUID(booking_id),
+            Booking.user_id == current_user.id,
+        ).first()
+    except ValueError:
+        raise HTTPException(404, "Booking not found")
+    if not b:
+        raise HTTPException(404, "Booking not found")
+    if b.status != "confirmed":
+        raise HTTPException(409, "Booking is not confirmed")
+    if b.meeting_link:
+        # Already created — return the existing link rather than minting a new room.
+        return {"success": True, "meeting_link": b.meeting_link, "reused": True}
+
+    secret = settings.OTIONMEET_WEBHOOK_SECRET
+    om_url = settings.OTIONMEET_SCHEDULE_URL
+    if not secret or not om_url:
+        raise HTTPException(500, "OtionMeet integration not configured")
+    if not current_user.full_name:
+        raise HTTPException(500, "Missing owner name")
+
+    import httpx
+    try:
+        async with httpx.AsyncClient(timeout=20) as client:
+            resp = await client.post(
+                om_url,
+                headers={
+                    "Content-Type": "application/json",
+                    "X-OtionMeet-Secret": secret,
+                },
+                json={
+                    "title": f"Booking with {b.attendee_name}",
+                    "bookingId": str(b.id),
+                },
+            )
+            if resp.status_code != 200:
+                raise HTTPException(502, f"OtionMeet schedule failed ({resp.status_code})")
+            data = resp.json()
+    except HTTPException:
+        raise
+    except Exception as e:
+        logging.getLogger(__name__).error(f"OtionMeet create failed: {e}")
+        raise HTTPException(502, "Could not reach OtionMeet")
+
+    db.refresh(b)
+    link = b.meeting_link or data.get("joinLink")
+    if link and not link.startswith("http"):
+        link = f"{settings.OTIONMEET_PUBLIC_URL.rstrip('/')}{link}"
+    return {
+        "success": True,
+        "meeting_link": link,
+        "room_name": data.get("roomName"),
+        "booking_attached": data.get("bookingAttached", False),
+        "reused": False,
     }
 
