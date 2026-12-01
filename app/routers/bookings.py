@@ -326,14 +326,15 @@ async def attach_meeting_link(
             # The join link rides in the event description/body. Google is the
             # production path (eric's profile); Microsoft is best-effort and its
             # update_event reads booking.notes, so fold the link into notes there.
+            # Guard on the SPECIFIC link (replace a prior link if changed) —
+            # matching only the word "OtionMeet" left a stale old link in the
+            # event when a new room was attached (booking row vs event drifted).
             try:
                 if b.calendar_provider == "google":
                     description = b.notes or ""
-                    join_note = (
-                        f"{description}\n\nJoin via OtionMeet: {meeting_link}"
-                        if "OtionMeet" not in description
-                        else description
-                    )
+                    import re as _re
+                    cleaned = _re.sub(r"\n?\n?Join via OtionMeet: \S+", "", description)
+                    join_note = f"{cleaned.rstrip()}\n\nJoin via OtionMeet: {meeting_link}"
                     await google_calendar.update_event(
                         primary, b.calendar_event_id, {"description": join_note}, db
                     )
