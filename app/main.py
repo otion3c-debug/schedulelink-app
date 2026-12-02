@@ -8,7 +8,7 @@ from sqlalchemy import text
 import urllib.parse
 from .config import settings
 from .database import engine
-from .routers import auth, users, calendars, availability, bookings, public, widget, subscriptions, vapi_webhook, analytics
+from .routers import auth, users, calendars, availability, bookings, public, widget, subscriptions, vapi_webhook, analytics, otcion_events
 from .database import Base
 from . import models  # noqa: F401 — ensure all models are imported
 from sqlalchemy.orm import Session
@@ -143,6 +143,7 @@ app.include_router(widget.router)
 app.include_router(subscriptions.router)
 app.include_router(vapi_webhook.router)
 app.include_router(analytics.router)
+app.include_router(otcion_events.router)
 
 @app.get("/demo-video")
 async def demo_video():

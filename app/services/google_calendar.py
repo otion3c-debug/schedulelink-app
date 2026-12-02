@@ -49,6 +49,41 @@ async def create_event(connection: CalendarConnection, booking, db) -> dict:
         return resp.json()
 
 
+async def create_standalone_event(
+    connection: CalendarConnection, *, title: str, start: datetime, end: datetime,
+    timezone: str, description: str, db,
+) -> dict:
+    """Create a Google Calendar event from explicit fields (not a booking).
+
+    Used to put an OtionMeet account-scheduled meeting onto the owner's primary
+    Google calendar. `start`/`end` are naive host-local wall-clock times (the
+    same basis ScheduleLink stores bookings in), labelled with `timezone`.
+    Description carries the join link so the invite is actionable.
+    """
+    access = await ensure_fresh_token(connection, db)
+    event = {
+        "summary": title,
+        "description": description,
+        "start": {"dateTime": start.isoformat(), "timeZone": timezone},
+        "end": {"dateTime": end.isoformat(), "timeZone": timezone},
+        "reminders": {
+            "useDefault": False,
+            "overrides": [
+                {"method": "popup", "minutes": 10},
+                {"method": "email", "minutes": 24 * 60},
+            ],
+        },
+    }
+    async with httpx.AsyncClient(timeout=15) as client:
+        resp = await client.post(
+            f"{CALENDAR_API_BASE}/calendars/primary/events?sendUpdates=all",
+            headers={"Authorization": f"Bearer {access}", "Content-Type": "application/json"},
+            json=event,
+        )
+        resp.raise_for_status()
+        return resp.json()
+
+
 async def update_event(
     connection: CalendarConnection, event_id: str, patch_fields: dict, db
 ) -> dict:
